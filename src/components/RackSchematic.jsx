@@ -219,15 +219,23 @@ const RackSchematic = ({ item }) => {
         : "#9CA3AF";
 
   return (
-    <div className="flex flex-col items-center bg-gray-800/50 p-4 rounded-lg border border-gray-700 w-full">
-      <div className="flex flex-col items-center mb-4">
+    <div style={{ backgroundColor: "#1c2737" }} className="flex flex-col items-center p-4 rounded-lg border border-gray-700 w-full">
+      <div className="flex flex-col items-center gap-1 mb-4">
         <p
           className={`text-xs font-bold uppercase tracking-wider flex items-center gap-2 ${titleColor}`}
         >
           {title}
         </p>
         {bays.length > 1 && (
-          <span className="text-[10px] font-medium text-gray-400 mt-1 uppercase tracking-wider bg-gray-900/50 px-2.5 py-0.5 rounded-full border border-gray-700 shadow-sm">
+          <span style={{
+            display: "block",
+            fontSize: "10px",
+            fontWeight: "600",
+            color: "#6b7280",
+            textTransform: "uppercase",
+            letterSpacing: "0.08em",
+            marginTop: "2px",
+          }}>
             Total Length: {((isGondola ? gondolaTotalWidthInches / 12 : totalWidthFt)).toFixed(2).replace(/\.00$/, '')} ft
           </span>
         )}

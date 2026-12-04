@@ -18,6 +18,8 @@ import {
   Layers,
   ChevronDown,
   ChevronUp,
+  Moon,
+  Sun,
 } from "lucide-react";
 
 import {
@@ -37,6 +39,26 @@ const RackConfigurator = () => {
   const [cart, setCart] = useState([]);
   const [expandedCartId, setExpandedCartId] = useState(null);
   const [customerPhone, setCustomerPhone] = useState("");
+  const [darkMode, setDarkMode] = useState(() => {
+    try { return localStorage.getItem("varun-theme") === "dark"; } catch { return false; }
+  });
+
+  // Sync dark class to <html> so CSS cascade works across the whole document
+  useEffect(() => {
+    if (darkMode) {
+      document.documentElement.classList.add("dark");
+    } else {
+      document.documentElement.classList.remove("dark");
+    }
+  }, [darkMode]);
+
+  const toggleDarkMode = () => {
+    setDarkMode((prev) => {
+      const next = !prev;
+      try { localStorage.setItem("varun-theme", next ? "dark" : "light"); } catch { }
+      return next;
+    });
+  };
 
   // --- BUILDER STATE ---
   const [hoveredCell, setHoveredCell] = useState({ x: 0, y: 0 });
@@ -60,6 +82,10 @@ const RackConfigurator = () => {
     plateColor: "standard",
     angleColor: "standard",
     centreSupport: false,
+    hasCladding: false,
+    claddingOptions: { back: true, left: true, right: true },
+    useCustomGauges: false,
+    customGauges: Array(5).fill(22),
   });
 
   // Wall Dimensions
@@ -74,6 +100,8 @@ const RackConfigurator = () => {
     hasStopper: false,
     useCustomBreadths: false,
     customBreadths: Array(5).fill("9.25"),
+    useCustomGauges: false,
+    customGauges: Array(5).fill("22"),
   });
 
   // Gondola Dimensions
@@ -195,6 +223,7 @@ const RackConfigurator = () => {
   const [customerName, setCustomerName] = useState("");
   const [customerAddress, setCustomerAddress] = useState("");
   const [customerGst, setCustomerGst] = useState("");
+  const [billingMobile, setBillingMobile] = useState("");
   const [isFetchingGst, setIsFetchingGst] = useState(false);
   const [gstError, setGstError] = useState("");
 
@@ -234,32 +263,56 @@ const RackConfigurator = () => {
   useEffect(() => {
     const currentShelves =
       buildMode === "standard" ? selectedCell.y || 5 : mixedShelves || 5;
+    const calcShelves = Math.max(1, currentShelves);
+
+    // Sync Wall customBreadths, customBreadthsVals, and customGauges
     setWallDims((prev) => {
       let newCustomBreadths = [...(prev.customBreadths || [])];
       let newCustomBreadthsVals = [...(prev.customBreadthsVals || [])];
-      const calcShelves = Math.max(1, currentShelves);
+      let newCustomGauges = [...(prev.customGauges || [])];
 
       if (newCustomBreadths.length < calcShelves) {
         const diff = calcShelves - newCustomBreadths.length;
         for (let i = 0; i < diff; i++) {
           newCustomBreadths.push(prev.breadth || "9.25");
           newCustomBreadthsVals.push("10");
+          newCustomGauges.push(prev.plateGauge || "22");
         }
       } else if (newCustomBreadths.length > calcShelves) {
         newCustomBreadths = newCustomBreadths.slice(0, calcShelves);
         newCustomBreadthsVals = newCustomBreadthsVals.slice(0, calcShelves);
+        newCustomGauges = newCustomGauges.slice(0, calcShelves);
       }
 
       // Only update state if length actually changed to avoid infinite loop
       if (
         prev.customBreadths?.length !== newCustomBreadths.length ||
-        prev.customBreadthsVals?.length !== newCustomBreadthsVals.length
+        prev.customBreadthsVals?.length !== newCustomBreadthsVals.length ||
+        prev.customGauges?.length !== newCustomGauges.length
       ) {
         return {
           ...prev,
           customBreadths: newCustomBreadths,
           customBreadthsVals: newCustomBreadthsVals,
+          customGauges: newCustomGauges,
         };
+      }
+      return prev;
+    });
+
+    // Sync Slotted customGauges
+    setSlottedDims((prev) => {
+      let newCustomGauges = [...(prev.customGauges || [])];
+      if (newCustomGauges.length < calcShelves) {
+        const diff = calcShelves - newCustomGauges.length;
+        for (let i = 0; i < diff; i++) {
+          newCustomGauges.push(prev.plateGauge || 22);
+        }
+      } else if (newCustomGauges.length > calcShelves) {
+        newCustomGauges = newCustomGauges.slice(0, calcShelves);
+      }
+      if (prev.customGauges?.length !== newCustomGauges.length) {
+        return { ...prev, customGauges: newCustomGauges };
       }
       return prev;
     });
@@ -617,6 +670,7 @@ const RackConfigurator = () => {
     try {
       const canvas = await captureSnapshotCanvas(3);
 
+      // Page size matches the canvas exactly — no A4 forcing for snapshots
       const pxToMm = 25.4 / 96;
       const pageW = canvas.width * pxToMm;
       const pageH = canvas.height * pxToMm;
@@ -813,7 +867,8 @@ const RackConfigurator = () => {
     setIsGeneratingPDF(true);
 
     try {
-      await new Promise((res) => setTimeout(res, 300));
+      // No artificial delay — keeping work as close to user gesture as possible
+      // so navigator.share() stays within the activation window.
 
       const element = letterheadRef.current;
       if (!element) throw new Error("Letterhead element not found");
@@ -857,7 +912,9 @@ const RackConfigurator = () => {
           });
         }
 
-        // 1. Capture the full letterhead
+        // 1. Capture the full letterhead — always in light mode (white bg)
+        // Use onclone so we strip the 'dark' class only from the *cloned* document
+        // (zero live DOM mutation = no activation-context break for navigator.share)
         canvas = await html2canvas(element, {
           backgroundColor: "#ffffff",
           scale: 2,
@@ -865,6 +922,9 @@ const RackConfigurator = () => {
           imageTimeout: 0,
           logging: false,
           windowWidth: 794,
+          onclone: (clonedDoc) => {
+            clonedDoc.documentElement.classList.remove("dark");
+          },
         });
       } finally {
         // Restore original style properties
@@ -1058,7 +1118,7 @@ const RackConfigurator = () => {
         {/* Header & Tabs */}
         <div className="mb-8">
           <div className="bg-white border-b border-slate-200 shadow-sm">
-            <div className="max-w-7xl mx-auto px-4 md:px-6 h-16 flex items-center">
+            <div className="max-w-7xl mx-auto px-4 md:px-6 h-16 flex items-center justify-between">
               <h1 className="text-xl md:text-2xl font-extrabold text-slate-800 flex items-center gap-2 tracking-tight">
                 <div className="bg-blue-600 p-1.5 rounded-lg shadow-sm">
                   <LayoutGrid className="text-white w-5 h-5" />
@@ -1066,6 +1126,27 @@ const RackConfigurator = () => {
                 VARUN{" "}
                 <span className="text-slate-400 font-medium">Enterprise</span>
               </h1>
+              {/* Dark Mode Toggle */}
+              <button
+                onClick={toggleDarkMode}
+                title={darkMode ? "Switch to Light Mode" : "Switch to Dark Mode"}
+                style={darkMode ? {
+                  backgroundColor: '#1e3a5f',
+                  borderColor: '#2d3f5c',
+                  color: '#fde68a'
+                } : {
+                  backgroundColor: '#f1f5f9',
+                  borderColor: '#e2e8f0',
+                  color: '#475569'
+                }}
+                className="relative flex items-center gap-2 px-3 py-1.5 rounded-xl text-sm font-semibold border transition-all duration-200 hover:opacity-80"
+              >
+                {darkMode ? (
+                  <><Sun className="w-4 h-4" /><span className="hidden sm:inline">Light</span></>
+                ) : (
+                  <><Moon className="w-4 h-4" /><span className="hidden sm:inline">Dark</span></>
+                )}
+              </button>
             </div>
           </div>
           <div
@@ -1133,7 +1214,7 @@ const RackConfigurator = () => {
                       <div className="rounded-2xl border border-gray-200 bg-gradient-to-b from-white to-gray-50 p-5 shadow-sm">
                         <div className="flex items-center justify-between mb-5">
                           <h3 className="font-semibold text-gray-800">
-                            Plate Details
+                            Plate
                           </h3>
                         </div>
 
@@ -1193,13 +1274,37 @@ const RackConfigurator = () => {
                             </select>
                           </div>
                         </div>
+                        {/* CENTRE SUPPORT */}
+                        <div className="mt-4 pt-4 border-t border-gray-100 flex items-center justify-between">
+                          <div>
+                            <span className="block text-sm font-semibold text-gray-800">
+                              Centre Support
+                            </span>
+
+                          </div>
+                          <label className="relative inline-flex items-center cursor-pointer">
+                            <input
+                              type="checkbox"
+                              name="centreSupport"
+                              checked={slottedDims.centreSupport}
+                              onChange={(e) =>
+                                setSlottedDims((prev) => ({
+                                  ...prev,
+                                  centreSupport: e.target.checked,
+                                }))
+                              }
+                              className="sr-only peer"
+                            />
+                            <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-indigo-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>
+                          </label>
+                        </div>
                       </div>
 
                       {/* ANGLE */}
                       <div className="rounded-2xl border border-gray-200 bg-gradient-to-b from-white to-gray-50 p-5 shadow-sm">
                         <div className="flex items-center justify-between mb-5">
                           <h3 className="font-semibold text-gray-800">
-                            Angle Structure
+                            Angle
                           </h3>
                         </div>
 
@@ -1262,31 +1367,6 @@ const RackConfigurator = () => {
                             </select>
                           </div>
                         </div>
-
-                        {/* CENTRE SUPPORT */}
-                        <div className="mt-4 pt-4 border-t border-gray-100 flex items-center justify-between">
-                          <div>
-                            <span className="block text-sm font-semibold text-gray-800">
-                              Centre Support
-                            </span>
-
-                          </div>
-                          <label className="relative inline-flex items-center cursor-pointer">
-                            <input
-                              type="checkbox"
-                              name="centreSupport"
-                              checked={slottedDims.centreSupport}
-                              onChange={(e) =>
-                                setSlottedDims((prev) => ({
-                                  ...prev,
-                                  centreSupport: e.target.checked,
-                                }))
-                              }
-                              className="sr-only peer"
-                            />
-                            <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-indigo-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>
-                          </label>
-                        </div>
                       </div>
 
                       {/* COLORS */}
@@ -1337,6 +1417,127 @@ const RackConfigurator = () => {
                           </div>
                         </div>
                       </div>
+
+                      {/* CLADDING */}
+                      <div className="rounded-2xl border border-gray-200 bg-gradient-to-b from-white to-gray-50 p-5 shadow-sm lg:col-span-3">
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <h3 className="font-semibold text-gray-800">
+                              Cladding Sheet
+                            </h3>
+                          </div>
+                          <label className="relative inline-flex items-center cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={slottedDims.hasCladding}
+                              onChange={(e) =>
+                                setSlottedDims((prev) => ({
+                                  ...prev,
+                                  hasCladding: e.target.checked,
+                                }))
+                              }
+                              className="sr-only peer"
+                            />
+                            <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-indigo-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>
+                          </label>
+                        </div>
+
+                        {slottedDims.hasCladding && (
+                          <div className="mt-4 pt-4 border-t border-gray-100 flex gap-6 animate-in fade-in slide-in-from-top-2">
+                            {["back", "left", "right"].map((side) => (
+                              <label
+                                key={side}
+                                className="flex items-center gap-2 cursor-pointer"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={slottedDims.claddingOptions[side]}
+                                  onChange={(e) =>
+                                    setSlottedDims((prev) => ({
+                                      ...prev,
+                                      claddingOptions: {
+                                        ...prev.claddingOptions,
+                                        [side]: e.target.checked,
+                                      },
+                                    }))
+                                  }
+                                  className="w-4 h-4 text-indigo-600 bg-gray-100 border-gray-300 rounded focus:ring-indigo-500 focus:ring-2"
+                                />
+                                <span className="text-sm font-medium text-gray-700 capitalize">
+                                  {side}
+                                </span>
+                              </label>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* MIXED PLATE GAUGES */}
+                    <div className="mt-6 rounded-2xl border border-gray-200 bg-gradient-to-b from-white to-gray-50 p-6 shadow-sm">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <h4 className="font-semibold text-gray-800 text-base">Mixed Plate Gauges</h4>
+                          <p className="text-sm text-gray-500">Set different gauge per shelf level</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSlottedDims((prev) => ({
+                              ...prev,
+                              useCustomGauges: !prev.useCustomGauges,
+                              customGauges:
+                                prev.customGauges &&
+                                  prev.customGauges.length === (mixedShelves || 5)
+                                  ? prev.customGauges
+                                  : Array(mixedShelves || 5).fill(prev.plateGauge || 22),
+                            }))
+                          }
+                          className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none ${slottedDims.useCustomGauges ? "bg-blue-600" : "bg-gray-300"}`}
+                        >
+                          <span
+                            className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${slottedDims.useCustomGauges ? "translate-x-6" : "translate-x-1"}`}
+                          />
+                        </button>
+                      </div>
+
+                      {slottedDims.useCustomGauges && (
+                        <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 bg-blue-50/20 p-4 rounded-xl border border-blue-100 animate-in slide-in-from-top-2 duration-200">
+                          {Array.from({ length: mixedShelves || 5 })
+                            .map((_, idx) => {
+                              const gaugeVal = slottedDims.customGauges?.[idx] ?? slottedDims.plateGauge ?? 22;
+                              return (
+                                <div key={`sg-layer-${idx}`} className="flex flex-col gap-1">
+                                  <span className="text-xs text-gray-600 font-semibold uppercase tracking-wider">
+                                    Shelf Layer {idx + 1}{" "}
+                                    {idx === 0
+                                      ? "(Bottom)"
+                                      : idx === (mixedShelves || 5) - 1
+                                        ? "(Top)"
+                                        : ""}
+                                  </span>
+                                  <select
+                                    value={gaugeVal}
+                                    onChange={(e) => {
+                                      const val = parseInt(e.target.value);
+                                      setSlottedDims((prev) => {
+                                        const newArr = [...(prev.customGauges || Array(mixedShelves || 5).fill(prev.plateGauge || 22))];
+                                        newArr[idx] = val;
+                                        return { ...prev, customGauges: newArr };
+                                      });
+                                    }}
+                                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm shadow-sm outline-none focus:border-blue-500 transition"
+                                  >
+                                    <option value={22}>22G (Standard)</option>
+                                    <option value={20}>20G (Heavy)</option>
+                                    <option value={18}>18G (Extra Heavy)</option>
+                                  </select>
+                                </div>
+                              );
+                            })
+                            .reverse()}
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
@@ -1583,6 +1784,78 @@ const RackConfigurator = () => {
                                       className="w-full rounded-lg border border-gray-300 bg-white px-2 py-1 text-xs shadow-sm outline-none focus:border-indigo-500 transition mt-1"
                                     />
                                   )}
+                                </div>
+                              );
+                            })
+                            .reverse()}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* MIXED PLATE GAUGES (WALL) */}
+                    <div className="mt-6 rounded-2xl border border-gray-200 bg-gradient-to-b from-white to-gray-50 p-6 shadow-sm">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <h4 className="font-semibold text-gray-800 text-base">Mixed Plate Gauges</h4>
+                          <p className="text-sm text-gray-500">Set different gauge per shelf level</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setWallDims((prev) => ({
+                              ...prev,
+                              useCustomGauges: !prev.useCustomGauges,
+                              customGauges:
+                                prev.customGauges &&
+                                  prev.customGauges.length === (currentWallShelves || 5)
+                                  ? prev.customGauges
+                                  : Array(currentWallShelves || 5).fill(prev.plateGauge || "22"),
+                            }))
+                          }
+                          className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none ${wallDims.useCustomGauges ? "bg-indigo-600" : "bg-gray-300"}`}
+                        >
+                          <span
+                            className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${wallDims.useCustomGauges ? "translate-x-6" : "translate-x-1"}`}
+                          />
+                        </button>
+                      </div>
+
+                      {wallDims.useCustomGauges && (
+                        <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 bg-indigo-50/20 p-4 rounded-xl border border-indigo-100 animate-in slide-in-from-top-2 duration-200">
+                          {Array.from({ length: currentWallShelves || 5 })
+                            .map((_, idx) => {
+                              const gaugeVal = wallDims.customGauges?.[idx] ?? wallDims.plateGauge ?? "22";
+                              // Resolve breadth for this layer to know if 22D is allowed
+                              const layerBreadth = (wallDims.useCustomBreadths && Array.isArray(wallDims.customBreadths) && wallDims.customBreadths[idx] !== undefined)
+                                ? wallDims.customBreadths[idx]
+                                : wallDims.breadth;
+                              const isDoubleAllowed = ["12.25", "14.25", "16.25"].includes(layerBreadth);
+                              return (
+                                <div key={`wg-layer-${idx}`} className="flex flex-col gap-1">
+                                  <span className="text-xs text-gray-600 font-semibold uppercase tracking-wider">
+                                    Shelf Layer {idx + 1}{" "}
+                                    {idx === 0
+                                      ? "(Bottom)"
+                                      : idx === (currentWallShelves || 5) - 1
+                                        ? "(Top)"
+                                        : ""}
+                                  </span>
+                                  <select
+                                    value={gaugeVal}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setWallDims((prev) => {
+                                        const newArr = [...(prev.customGauges || Array(currentWallShelves || 5).fill(prev.plateGauge || "22"))];
+                                        newArr[idx] = val;
+                                        return { ...prev, customGauges: newArr };
+                                      });
+                                    }}
+                                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm shadow-sm outline-none focus:border-indigo-500 transition"
+                                  >
+                                    <option value="22">22G (Standard)</option>
+                                    <option value="20">20G (Heavy)</option>
+                                    {isDoubleAllowed && <option value="22D">22G (Double Part)</option>}
+                                  </select>
                                 </div>
                               );
                             })
@@ -2442,7 +2715,7 @@ const RackConfigurator = () => {
                         {/* Append controls */}
                         <div className="flex flex-wrap items-center gap-3">
                           <span className="text-sm font-semibold text-gray-600 uppercase tracking-wide whitespace-nowrap">
-                            Append Racks to Row:
+                            Add Racks:
                           </span>
                           <button
                             onClick={() =>
@@ -4043,29 +4316,32 @@ const RackConfigurator = () => {
                         Slotted Angle Parts
                       </h3>
                       <ul className="space-y-2 text-sm">
-                        {[...quote.slotted.plates, ...quote.slotted.angles].map(
-                          (item, idx) => (
-                            <li
-                              key={`es-${idx}`}
-                              className="flex justify-between items-center"
-                            >
-                              <span className="text-gray-700 text-xs truncate pr-2">
-                                {item.label}
-                              </span>
-                              <input
-                                type="number"
-                                min="0"
-                                value={item.qty}
-                                onChange={(e) =>
-                                  handleOverrideChange(
-                                    item.label,
-                                    e.target.value,
-                                  )
-                                }
-                                className={`w-16 bg-white border rounded p-1 text-right focus:ring-1 focus:ring-blue-500 outline-none ${overrides[item.label] !== undefined ? "border-orange-400 text-orange-600 font-bold bg-orange-50" : "border-gray-300 text-gray-800"}`}
-                              />
-                            </li>
-                          ),
+                        {[
+                          ...quote.slotted.plates,
+                          ...quote.slotted.angles,
+                          ...(quote.slotted.cladding || []),
+                        ].map((item, idx) => (
+                          <li
+                            key={`es-${idx}`}
+                            className="flex justify-between items-center"
+                          >
+                            <span className="text-gray-700 text-xs truncate pr-2">
+                              {item.label}
+                            </span>
+                            <input
+                              type="number"
+                              min="0"
+                              value={item.qty}
+                              onChange={(e) =>
+                                handleOverrideChange(
+                                  item.label,
+                                  e.target.value,
+                                )
+                              }
+                              className={`w-16 bg-white border rounded p-1 text-right focus:ring-1 focus:ring-blue-500 outline-none ${overrides[item.label] !== undefined ? "border-orange-400 text-orange-600 font-bold bg-orange-50" : "border-gray-300 text-gray-800"}`}
+                            />
+                          </li>
+                        ),
                         )}
                         <div className="border-t border-blue-100 my-2"></div>
                         <li className="flex justify-between items-center">
@@ -4727,6 +5003,14 @@ const RackConfigurator = () => {
                                   item.total,
                                 ),
                               )}
+                              {(quote.slotted.cladding || []).map((item) =>
+                                renderSnapshotItem(
+                                  item.label,
+                                  item.qty,
+                                  item.unitPrice,
+                                  item.total,
+                                ),
+                              )}
                               {renderSnapshotItem(
                                 "Nut/Bolts",
                                 quote.slotted.bolts,
@@ -5181,10 +5465,25 @@ const RackConfigurator = () => {
                         <p className="text-red-500 text-xs mt-1">{gstError}</p>
                       )}
                     </div>
+
+                    {/* Mobile Number */}
+                    <div>
+                      <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                        Mobile Number
+                      </label>
+                      <input
+                        type="tel"
+                        placeholder="9876543210"
+                        value={billingMobile}
+                        onChange={(e) => setBillingMobile(e.target.value.replace(/\D/g, ""))}
+                        className="w-full border border-gray-300 rounded-md p-2.5 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+                        maxLength={10}
+                      />
+                    </div>
                   </div>
 
                   {/* Customer Address */}
-                  <div>
+                  <div className="mt-4">
                     <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
                       Billing Address
                     </label>
@@ -5356,6 +5655,9 @@ const RackConfigurator = () => {
                   </p>
                   <p className="text-sm mt-1 font-bold">
                     GST No: {customerGst || "_________________"}
+                  </p>
+                  <p className="text-sm mt-1 font-bold">
+                    Mobile: {billingMobile || "_________________"}
                   </p>
                 </div>
               </div>

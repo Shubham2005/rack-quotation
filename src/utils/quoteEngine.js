@@ -59,6 +59,7 @@ export const calculateQuote = ({
     sBushes = 0;
   const sAnglesGrp = {};
   const sPlatesGrp = {};
+  const sCladdingGrp = {};
   let totalSlottedPlates = 0;
 
   // Pigeon Aggregators
@@ -156,6 +157,7 @@ export const calculateQuote = ({
       sAnglesGrp[aLabel].qty += angles;
 
       let itemPlatesCost = 0;
+      let itemCladdingCost = 0;
       bays.forEach((bayItem) => {
         const isCustomBay = typeof bayItem === "object" && bayItem.isCustom;
         const rawBayVal = isCustomBay ? bayItem.val : bayItem;
@@ -164,32 +166,88 @@ export const calculateQuote = ({
           : rawBayVal;
         const displayLength = isCustomBay ? `${rawBayVal}"` : `${rawBayVal}'`;
 
-        let pPrice =
-          (MOCK_PRICING.slotted.plates[`${pricingLength}-${pricingBreadth}`]?.[
-            d.plateGauge
-          ] || 0) +
-          (d.plateColor === "custom"
-            ? MOCK_PRICING.slotted.colorSurcharge.plates[
-                `${pricingLength}-${pricingBreadth}`
-              ] || 0
-            : 0);
+        if (d.useCustomGauges && Array.isArray(d.customGauges) && d.customGauges.length > 0) {
+          // Per-shelf gauge loop
+          for (let s = 0; s < shelvesPerRack; s++) {
+            const layerGauge = d.customGauges[s] ?? d.plateGauge;
+            let pPrice =
+              (MOCK_PRICING.slotted.plates[`${pricingLength}-${pricingBreadth}`]?.[
+                layerGauge
+              ] || 0) +
+              (d.plateColor === "custom"
+                ? MOCK_PRICING.slotted.colorSurcharge.plates[
+                    `${pricingLength}-${pricingBreadth}`
+                  ] || 0
+                : 0);
 
-        if (d.centreSupport) {
-          const supportCost = pricingLength === "4" ? MOCK_PRICING.slotted.centreSupport[4] : MOCK_PRICING.slotted.centreSupport[3];
-          pPrice += supportCost || 0;
+            if (d.centreSupport) {
+              const supportCost = MOCK_PRICING.slotted.centreSupport[pricingLength] ?? (String(pricingLength) === "4" ? 160 : 120);
+              pPrice += supportCost || 0;
+            }
+
+            const supportLabel = d.centreSupport ? " (w/ Centre Support)" : "";
+            const pLabel = `${displayLength}x${displayBreadth} Plate (${layerGauge}G)${supportLabel}${d.plateColor === "custom" ? ` - Custom Color` : ""}`;
+            if (!sPlatesGrp[pLabel]) sPlatesGrp[pLabel] = { qty: 0, price: pPrice };
+            sPlatesGrp[pLabel].qty += qty;
+            itemPlatesCost += qty * pPrice;
+            totalSlottedPlates += qty;
+          }
+        } else {
+          // Uniform gauge across all shelves (original behavior)
+          let pPrice =
+            (MOCK_PRICING.slotted.plates[`${pricingLength}-${pricingBreadth}`]?.[
+              d.plateGauge
+            ] || 0) +
+            (d.plateColor === "custom"
+              ? MOCK_PRICING.slotted.colorSurcharge.plates[
+                  `${pricingLength}-${pricingBreadth}`
+                ] || 0
+              : 0);
+
+          if (d.centreSupport) {
+            const supportCost = MOCK_PRICING.slotted.centreSupport[pricingLength] ?? (String(pricingLength) === "4" ? 160 : 120);
+            pPrice += supportCost || 0;
+          }
+
+          const supportLabel = d.centreSupport ? " (w/ Centre Support)" : "";
+          const pLabel = `${displayLength}x${displayBreadth} Plate (${d.plateGauge}G)${supportLabel}${d.plateColor === "custom" ? ` - Custom Color` : ""}`;
+          if (!sPlatesGrp[pLabel]) sPlatesGrp[pLabel] = { qty: 0, price: pPrice };
+          sPlatesGrp[pLabel].qty += totalPlatesInRow;
+          itemPlatesCost += totalPlatesInRow * pPrice;
+          totalSlottedPlates += totalPlatesInRow;
         }
 
-        const supportLabel = d.centreSupport ? " (w/ Centre Support)" : "";
-        const pLabel = `${displayLength}x${displayBreadth} Plate (${d.plateGauge}G)${supportLabel}${d.plateColor === "custom" ? ` - Custom Color` : ""}`;
-        if (!sPlatesGrp[pLabel]) sPlatesGrp[pLabel] = { qty: 0, price: pPrice };
-        sPlatesGrp[pLabel].qty += totalPlatesInRow;
-        itemPlatesCost += totalPlatesInRow * pPrice;
-        totalSlottedPlates += totalPlatesInRow;
+        // Back Cladding for this bay (only length x height)
+        if (d.hasCladding && d.claddingOptions?.back) {
+          const numLengthFt = parseFloat(pricingLength);
+          const numHeightFt = parseFloat(pricingHeight);
+          const backAreaSqFt = numLengthFt * numHeightFt;
+          const cRate = MOCK_PRICING.pigeon.rates.claddingPerSqFt;
+          const backPrice = Math.round(backAreaSqFt * cRate);
+          const backLabel = `${displayLength} W x ${displayHeight} H Back Cladding`;
+          if (!sCladdingGrp[backLabel]) sCladdingGrp[backLabel] = { qty: 0, price: backPrice };
+          sCladdingGrp[backLabel].qty += 1 * qty;
+          itemCladdingCost += backPrice * 1 * qty;
+        }
       });
+
+      if (d.hasCladding && (d.claddingOptions?.left || d.claddingOptions?.right)) {
+        const sideCount = (d.claddingOptions.left ? 1 : 0) + (d.claddingOptions.right ? 1 : 0);
+        const numHeightFt = parseFloat(pricingHeight);
+        const numBreadthInches = parseFloat(pricingBreadth);
+        const sideAreaSqFt = (numBreadthInches / 12) * numHeightFt;
+        const cRate = MOCK_PRICING.pigeon.rates.claddingPerSqFt;
+        const sidePrice = Math.round(sideAreaSqFt * cRate);
+        const sideLabel = `${displayBreadth} D x ${displayHeight} H Side Cladding`;
+        if (!sCladdingGrp[sideLabel]) sCladdingGrp[sideLabel] = { qty: 0, price: sidePrice };
+        sCladdingGrp[sideLabel].qty += sideCount * qty;
+        itemCladdingCost += sidePrice * sideCount * qty;
+      }
 
       itemTotal =
         angles * aPrice +
         itemPlatesCost +
+        itemCladdingCost +
         bolts * MOCK_PRICING.slotted.hardware.bolt +
         angles * 2 * MOCK_PRICING.slotted.hardware.corner +
         angles * MOCK_PRICING.slotted.hardware.bush;
@@ -393,12 +451,17 @@ export const calculateQuote = ({
             : rawBayVal;
           const displayLength = isCustomBay ? `${rawBayVal}"` : `${rawBayVal}"`;
 
+          // Resolve gauge for this layer
+          const layerGauge = (d.useCustomGauges && Array.isArray(d.customGauges) && d.customGauges[layerIdx] !== undefined)
+            ? d.customGauges[layerIdx]
+            : d.plateGauge;
+
           const pPrice =
             MOCK_PRICING.wall.plates[`${pricingLength}-${layerPricingBreadth}`]?.[
-              d.plateGauge
+              layerGauge
             ] || 0;
           const gaugeLabel =
-            d.plateGauge === "22D" ? "22G (Double Part)" : `${d.plateGauge}G`;
+            layerGauge === "22D" ? "22G (Double Part)" : `${layerGauge}G`;
           const pLabel = `${displayLength}x${layerDisplayBreadth} Plate (${gaugeLabel})`;
           if (!wPlatesGrp[pLabel]) wPlatesGrp[pLabel] = { qty: 0, price: pPrice };
           wPlatesGrp[pLabel].qty += qty;
@@ -558,6 +621,7 @@ export const calculateQuote = ({
   // Map parts
   const dSlottedPlates = mapOverrides(sPlatesGrp);
   const dSlottedAngles = mapOverrides(sAnglesGrp);
+  const dSlottedCladding = mapOverrides(sCladdingGrp);
   const dPigeonPlates = mapOverrides(pPlatesGrp);
   const dPigeonAngles = mapOverrides(pAnglesGrp);
   const dPigeonCladding = mapOverrides(pCladdingGrp);
@@ -613,6 +677,7 @@ export const calculateQuote = ({
   const materialCost =
     sumTotal(dSlottedPlates) +
     sumTotal(dSlottedAngles) +
+    sumTotal(dSlottedCladding) +
     sumTotal(dPigeonPlates) +
     sumTotal(dPigeonAngles) +
     sumTotal(dPigeonCladding) +
@@ -641,6 +706,7 @@ export const calculateQuote = ({
   const sHasItems =
     dSlottedPlates.length > 0 ||
     dSlottedAngles.length > 0 ||
+    dSlottedCladding.length > 0 ||
     fSlottedBolts > 0 ||
     fSlottedCorners > 0 ||
     fSlottedBushes > 0;
@@ -693,6 +759,7 @@ export const calculateQuote = ({
     slotted: {
       plates: dSlottedPlates,
       angles: dSlottedAngles,
+      cladding: dSlottedCladding,
       bolts: fSlottedBolts,
       corners: fSlottedCorners,
       bushes: fSlottedBushes,
